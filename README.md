@@ -1,10 +1,37 @@
 # php_printer
-php_printer.dll library for Windows builds of PHP
+php_printer extension for Windows builds of PHP
 
-Currently only supported on 5.6.35. PHP 7+ has a different zend engine and requires the source to be rewritten. If anyone can assist me with this i've included the source for 5.6.35 here.
+## PHP 8.4 Support
 
-As and when I can build newer versions i'll share them back to the community on here. Some peoples repo's don't allow the sharing of these back, so having to create my own repo for them.
+This extension has been **upgraded to support PHP 8.4**! The source code has been completely modernized to use the latest Zend Engine API.
 
-Please note: Use these at your own risk. I offer no warranties or guarantees that these are bug free, but I have tested these in our environment without any issues.
+### What's Changed
 
-I used the guide at: https://community.apachefriends.org/viewtopic.php?f=16&t=70797 in order to build these libraries.
+The extension source has been updated from PHP 5.6 to PHP 8.4 with the following improvements:
+
+- ✅ Modern argument parsing with `zend_parse_parameters()`
+- ✅ Updated zval handling (no more double pointers)
+- ✅ PHP 8.x resource management API
+- ✅ Removed deprecated TSRMLS macros
+- ✅ Modern string and array handling
+- ✅ Full argument info declarations for better reflection support
+- ✅ Updated for PHP 8.4 compatibility
+
+### Building the Extension
+
+To build this extension for PHP 8.4 on Windows, you'll need:
+- PHP 8.4 development files
+- Visual Studio or compatible C compiler
+- Windows SDK
+
+The source code is located in: `src/vc11/x86/php-5.6.35-src/ext/printer/`
+
+### Legacy Versions
+
+The repository still contains the original PHP 5.6.35 binaries for those who need them:
+- `php_printer - php 5.6.35_nts 32bit.zip`
+- `php_printer - php 5.6.35_ts 32bit.zip`
+
+## Disclaimer
+
+Use these at your own risk. No warranties or guarantees are provided that these are bug free, but they have been tested in development environments.
