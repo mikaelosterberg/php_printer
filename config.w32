@@ -1,0 +1,18 @@
+// config.w32 for extension printer
+// Windows build configuration for PHP Printer extension
+
+ARG_WITH("printer", "Printer support", "no");
+
+if (PHP_PRINTER != "no") {
+	if (CHECK_LIB("winspool.lib", "printer", PHP_PRINTER) &&
+		CHECK_LIB("gdi32.lib", "printer", PHP_PRINTER)) {
+
+		EXTENSION("printer", "printer.c printer_arginfo.c");
+		AC_DEFINE('HAVE_PRINTER', 1, 'Have printer support');
+		AC_DEFINE('PHP_WIN32', 1, 'Windows platform');
+
+		ADD_FLAG("CFLAGS_PRINTER", "/D ZEND_WIN32_FORCE_INLINE");
+	} else {
+		WARNING("printer not enabled; libraries not found");
+	}
+}
