@@ -1,0 +1,178 @@
+PHP Printer Extension - Installation Instructions
+==================================================
+
+LINUX / UNIX INSTALLATION (with CUPS support)
+----------------------------------------------
+
+Prerequisites:
+1. CUPS (Common UNIX Printing System) installed and running
+2. CUPS development headers
+3. PHP development files
+4. Standard build tools (gcc, make, autoconf)
+
+Step 1: Install Dependencies
+
+Debian/Ubuntu:
+  sudo apt-get update
+  sudo apt-get install libcups2-dev php-dev build-essential
+
+RedHat/CentOS/Fedora:
+  sudo yum install cups-devel php-devel gcc make
+
+Arch Linux:
+  sudo pacman -S cups libcups php
+
+Step 2: Build the Extension
+
+  cd /path/to/php_printer
+  phpize
+  ./configure --with-printer
+  make
+
+Step 3: Test (Optional)
+
+  make test
+
+Step 4: Install
+
+  sudo make install
+
+This will install the printer.so extension to your PHP extensions directory.
+
+Step 5: Enable the Extension
+
+Add the following line to your php.ini file:
+
+  extension=printer.so
+
+To find your php.ini location:
+  php --ini
+
+Alternatively, for CLI usage only:
+  echo "extension=printer.so" | sudo tee /etc/php/$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')/cli/php.ini
+
+Step 6: Verify Installation
+
+  php -m | grep printer
+
+You should see "printer" in the list of loaded modules.
+
+Step 7: Test Functionality
+
+  php examples/simple_test.php
+
+Or run the full example:
+  php examples/cups_example.php
+
+
+WINDOWS INSTALLATION
+--------------------
+
+For Windows, pre-compiled DLLs are available for PHP 5.6.35.
+
+Step 1: Download the appropriate DLL for your PHP version:
+  - php_printer - php 5.6.35_nts 32bit.zip (Non-thread-safe)
+  - php_printer - php 5.6.35_ts 32bit.zip (Thread-safe)
+
+Step 2: Extract php_printer.dll to your PHP extensions directory
+  (Usually C:\php\ext or similar)
+
+Step 3: Edit php.ini and add:
+  extension=php_printer.dll
+
+Step 4: Restart your web server (Apache, IIS, etc.)
+
+Step 5: Verify installation:
+  php -m | findstr printer
+
+
+CONFIGURATION
+-------------
+
+Optional php.ini settings:
+
+  ; Set default printer name
+  printer.default_printer = "Your_Printer_Name"
+
+If not set, the system default printer will be used.
+
+
+TROUBLESHOOTING
+---------------
+
+Linux/CUPS:
+
+1. "cups-config not found" error:
+   Install CUPS development files (libcups2-dev)
+
+2. "Cannot find phpize":
+   Install PHP development files (php-dev or php-devel)
+
+3. "Permission denied" when printing:
+   Add your user to the 'lp' group:
+   sudo usermod -a -G lp $USER
+   Then log out and log back in.
+
+4. Printer not found:
+   Check CUPS configuration:
+   lpstat -p -d
+
+   Add a printer:
+   sudo lpadmin -p PrinterName -E -v device-uri
+
+5. CUPS not running:
+   sudo systemctl start cups
+   sudo systemctl enable cups
+
+Windows:
+
+1. DLL not loading:
+   - Verify the DLL is in the correct ext directory
+   - Check that the DLL matches your PHP version (32/64 bit, TS/NTS)
+   - Ensure you have the correct Visual C++ Redistributable installed
+
+2. "Printer not found":
+   - Check printer is installed in Windows
+   - Verify printer name matches exactly (case-sensitive)
+
+
+DEVELOPMENT BUILD
+-----------------
+
+For developers wanting to modify the extension:
+
+  git clone https://github.com/mikaelosterberg/php_printer.git
+  cd php_printer
+  phpize
+  ./configure --enable-printer --enable-debug
+  make
+
+  # Run in development mode
+  php -d extension=modules/printer.so examples/simple_test.php
+
+
+UNINSTALLATION
+--------------
+
+Linux:
+  1. Remove extension line from php.ini
+  2. Remove printer.so from PHP extensions directory
+  3. Restart web server if applicable
+
+Windows:
+  1. Remove extension line from php.ini
+  2. Remove php_printer.dll from extensions directory
+  3. Restart web server
+
+
+SUPPORT
+-------
+
+For issues, bug reports, or questions:
+  https://github.com/mikaelosterberg/php_printer/issues
+
+For CUPS-specific issues:
+  Check CUPS documentation: https://www.cups.org/doc/
+
+For Windows printing API issues:
+  Check Windows documentation or the original PHP printer extension docs
