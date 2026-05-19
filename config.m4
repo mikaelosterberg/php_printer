@@ -40,6 +40,6 @@ if test "$PHP_PRINTER" != "no"; then
   dnl Define the extension
   AC_DEFINE(HAVE_PRINTER, 1, [Whether you have printer support])
 
-  PHP_NEW_EXTENSION(printer, printer.c printer_arginfo.c, $ext_shared)
+  PHP_NEW_EXTENSION(printer, printer.c, $ext_shared)
   PHP_SUBST(PRINTER_SHARED_LIBADD)
 fi

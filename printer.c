@@ -55,9 +55,6 @@ zend_module_entry printer_module_entry = {
 };
 
 #ifdef COMPILE_DL_PRINTER
-#ifdef ZTS
-ZEND_TSRMLS_CACHE_DEFINE()
-#endif
 ZEND_GET_MODULE(printer)
 #endif
 
@@ -229,7 +226,7 @@ PHP_MINFO_FUNCTION(printer)
 	php_info_print_table_row(2, "Platform", "Windows (GDI)");
 #elif defined(HAVE_CUPS_PRINTER)
 	php_info_print_table_row(2, "Platform", "Unix/Linux (CUPS)");
-	php_info_print_table_row(2, "CUPS Version", cupsServer());
+	php_info_print_table_row(2, "CUPS Server", cupsServer());
 #endif
 
 	if (PRINTER_G(default_printer) && strlen(PRINTER_G(default_printer)) > 0) {
@@ -267,32 +264,20 @@ char *php_printer_get_default_printer(void)
 /* Windows-specific: Get default printer */
 static char *php_printer_get_default_printer_win(void)
 {
-	PRINTER_INFO_2 *printer = NULL;
+	PRINTER_INFO_2A *printer = NULL;
 	DWORD need = 0, received = 0;
 	char *printer_name = NULL;
-	char buffer[256];
-	char *strtok_buf = NULL;
 
-	/* Try Windows NT/2000/XP/Vista/7/8/10/11 method */
-	if (GetVersion() < 0x80000000) {
-		if (GetProfileStringA("windows", "device", ",,,", buffer, sizeof(buffer))) {
-			char *token = php_strtok_r(buffer, ",", &strtok_buf);
-			if (token) {
-				printer_name = estrdup(token);
+	/* Modern method for all Windows versions */
+	EnumPrintersA(PRINTER_ENUM_DEFAULT, NULL, 2, NULL, 0, &need, &received);
+	if (need > 0) {
+		printer = (PRINTER_INFO_2A *)emalloc(need);
+		if (EnumPrintersA(PRINTER_ENUM_DEFAULT, NULL, 2, (LPBYTE)printer, need, &need, &received)) {
+			if (received > 0 && printer->pPrinterName) {
+				printer_name = estrdup(printer->pPrinterName);
 			}
 		}
-	} else {
-		/* Try Windows 95/98/ME method */
-		EnumPrintersA(PRINTER_ENUM_DEFAULT, NULL, 2, NULL, 0, &need, &received);
-		if (need > 0) {
-			printer = (PRINTER_INFO_2 *)emalloc(need);
-			if (EnumPrintersA(PRINTER_ENUM_DEFAULT, NULL, 2, (LPBYTE)printer, need, &need, &received)) {
-				if (printer->pPrinterName) {
-					printer_name = estrdup(printer->pPrinterName);
-				}
-			}
-			efree(printer);
-		}
+		efree(printer);
 	}
 
 	return printer_name;
@@ -303,7 +288,11 @@ static COLORREF hex_to_rgb(const char *hex)
 {
 	int r = 0, g = 0, b = 0;
 
-	if (!hex || strlen(hex) < 6) {
+	if (!hex) {
+		return RGB(0, 0, 0);
+	}
+
+	if (strlen(hex) < 6) {
 		return RGB(0, 0, 0);
 	}
 
@@ -314,9 +303,10 @@ static COLORREF hex_to_rgb(const char *hex)
 /* Windows-specific: Convert RGB to hex color */
 static char *rgb_to_hex(COLORREF rgb)
 {
-	char *string = emalloc(7);
+	char *string = emalloc(8);
 	snprintf(string, 7, "%02x%02x%02x",
 		GetRValue(rgb), GetGValue(rgb), GetBValue(rgb));
+	string[6] = '\0';
 	return string;
 }
 #endif
@@ -368,21 +358,27 @@ static void php_printer_dtor(zend_resource *rsrc)
 #endif
 
 #ifdef HAVE_CUPS_PRINTER
-	if (printer->dest && printer->num_options > 0) {
+	if (printer->dest) {
 		cupsFreeDests(1, printer->dest);
+		printer->dest = NULL;
 	}
 	if (printer->options) {
 		cupsFreeOptions(printer->num_options, printer->options);
+		printer->options = NULL;
+		printer->num_options = 0;
 	}
 	if (printer->http) {
 		httpClose(printer->http);
+		printer->http = NULL;
 	}
 	if (printer->tempfile) {
 		unlink(printer->tempfile);
 		efree(printer->tempfile);
+		printer->tempfile = NULL;
 	}
 	if (printer->fp) {
 		fclose(printer->fp);
+		printer->fp = NULL;
 	}
 #endif
 
@@ -474,7 +470,10 @@ PHP_FUNCTION(printer_open)
 	/* Open Windows printer */
 	if (!OpenPrinterA(printer->name, &printer->handle, NULL)) {
 		php_error_docref(NULL, E_WARNING, "Failed to open printer '%s': %d", printer->name, GetLastError());
-		php_printer_dtor(zend_register_resource(printer, PRINTER_G(le_printer)));
+		if (printer->name) efree(printer->name);
+		if (printer->title) efree(printer->title);
+		if (printer->mode) efree(printer->mode);
+		efree(printer);
 		RETURN_FALSE;
 	}
 
@@ -483,9 +482,21 @@ PHP_FUNCTION(printer_open)
 	DWORD needed = DocumentPropertiesA(NULL, NULL, printer->name, NULL, NULL, 0);
 	if (needed > 0) {
 		printer->pi2->pDevMode = emalloc(needed);
+		if (!printer->pi2->pDevMode) {
+			php_error_docref(NULL, E_WARNING, "Memory allocation failed");
+			ClosePrinter(printer->handle);
+			if (printer->pi2) efree(printer->pi2);
+			if (printer->name) efree(printer->name);
+			if (printer->title) efree(printer->title);
+			if (printer->mode) efree(printer->mode);
+			efree(printer);
+			RETURN_FALSE;
+		}
 		if (DocumentPropertiesA(NULL, printer->handle, printer->name,
 			printer->pi2->pDevMode, NULL, DM_OUT_BUFFER) != IDOK) {
 			php_error_docref(NULL, E_WARNING, "Failed to get document properties");
+			efree(printer->pi2->pDevMode);
+			printer->pi2->pDevMode = NULL;
 		}
 	}
 
@@ -505,17 +516,26 @@ PHP_FUNCTION(printer_open)
 	/* Get CUPS destination */
 	cups_dest_t *dests = NULL;
 	int num_dests = cupsGetDests(&dests);
+	cups_dest_t *found_dest = NULL;
 
-	printer->dest = cupsGetDest(printer->name, NULL, num_dests, dests);
-	if (!printer->dest) {
+	if (num_dests > 0) {
+		found_dest = cupsGetDest(printer->name, NULL, num_dests, dests);
+	}
+
+	if (!found_dest) {
 		php_error_docref(NULL, E_WARNING, "Printer '%s' not found", printer->name);
-		cupsFreeDests(num_dests, dests);
-		php_printer_dtor(zend_register_resource(printer, PRINTER_G(le_printer)));
+		if (num_dests > 0) {
+			cupsFreeDests(num_dests, dests);
+		}
+		if (printer->name) efree(printer->name);
+		if (printer->title) efree(printer->title);
+		if (printer->mode) efree(printer->mode);
+		efree(printer);
 		RETURN_FALSE;
 	}
 
 	/* Copy the destination */
-	printer->dest = cupsCopyDest(printer->dest, 0, NULL);
+	printer->dest = cupsCopyDest(found_dest, 0, NULL);
 	cupsFreeDests(num_dests, dests);
 
 	printer->num_options = 0;
@@ -602,10 +622,11 @@ PHP_FUNCTION(printer_write)
 
 #ifdef HAVE_CUPS_PRINTER
 	/* Create a temporary file */
-	char tempfile[] = "/tmp/phpprinter_XXXXXX";
+	char *tempfile = estrdup("/tmp/phpprinter_XXXXXX");
 	int fd = mkstemp(tempfile);
 	if (fd == -1) {
 		php_error_docref(NULL, E_WARNING, "Failed to create temporary file");
+		efree(tempfile);
 		RETURN_FALSE;
 	}
 
@@ -614,6 +635,7 @@ PHP_FUNCTION(printer_write)
 		php_error_docref(NULL, E_WARNING, "Failed to write to temporary file");
 		close(fd);
 		unlink(tempfile);
+		efree(tempfile);
 		RETURN_FALSE;
 	}
 	close(fd);
@@ -623,6 +645,7 @@ PHP_FUNCTION(printer_write)
 		printer->title, printer->num_options, printer->options);
 
 	unlink(tempfile);
+	efree(tempfile);
 
 	if (job_id == 0) {
 		php_error_docref(NULL, E_WARNING, "Failed to print: %s", cupsLastErrorString());
@@ -653,14 +676,23 @@ PHP_FUNCTION(printer_list)
 	array_init(return_value);
 
 #ifdef HAVE_WINDOWS_PRINTER
-	BYTE buffer[8192];
 	DWORD needed = 0, returned = 0;
+	BYTE *buffer = NULL;
 
-	if (!EnumPrintersA(enumtype, name, level, buffer, sizeof(buffer), &needed, &returned)) {
-		if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
-			php_error_docref(NULL, E_WARNING, "Failed to enumerate printers: %d", GetLastError());
-			RETURN_FALSE;
-		}
+	/* First call to get required buffer size */
+	EnumPrintersA(enumtype, name, level, NULL, 0, &needed, &returned);
+
+	if (needed == 0) {
+		/* No printers found, return empty array */
+		return;
+	}
+
+	/* Allocate buffer and enumerate printers */
+	buffer = (BYTE *)emalloc(needed);
+	if (!EnumPrintersA(enumtype, name, level, buffer, needed, &needed, &returned)) {
+		php_error_docref(NULL, E_WARNING, "Failed to enumerate printers: %d", GetLastError());
+		efree(buffer);
+		RETURN_FALSE;
 	}
 
 	for (DWORD i = 0; i < returned; i++) {
@@ -689,6 +721,8 @@ PHP_FUNCTION(printer_list)
 
 		add_next_index_zval(return_value, &printer_info);
 	}
+
+	efree(buffer);
 #endif
 
 #ifdef HAVE_CUPS_PRINTER
@@ -1564,7 +1598,7 @@ PHP_FUNCTION(printer_draw_bmp)
 	size_t filename_len;
 	zend_long x, y;
 	zend_long width = 0, height = 0;
-	zend_bool has_dimensions = 0;
+	bool use_dimensions = false;
 
 	ZEND_PARSE_PARAMETERS_START(4, 6)
 		Z_PARAM_RESOURCE(zprinter)
@@ -1572,9 +1606,11 @@ PHP_FUNCTION(printer_draw_bmp)
 		Z_PARAM_LONG(x)
 		Z_PARAM_LONG(y)
 		Z_PARAM_OPTIONAL
-		Z_PARAM_LONG_OR_NULL(width, has_dimensions)
-		Z_PARAM_LONG_OR_NULL(height, has_dimensions)
+		Z_PARAM_LONG(width)
+		Z_PARAM_LONG(height)
 	ZEND_PARSE_PARAMETERS_END();
+
+	use_dimensions = (ZEND_NUM_ARGS() == 6);
 
 	if ((printer = (php_printer *)zend_fetch_resource(Z_RES_P(zprinter),
 		le_printer_name, PRINTER_G(le_printer))) == NULL) {
@@ -1610,7 +1646,7 @@ PHP_FUNCTION(printer_draw_bmp)
 	HGDIOBJ old_bmp = SelectObject(memdc, hbmp);
 
 	BOOL result;
-	if (has_dimensions && width > 0 && height > 0) {
+	if (use_dimensions && width > 0 && height > 0) {
 		result = StretchBlt(printer->dc, x, y, width, height, memdc, 0, 0,
 			bmp_info.bmWidth, bmp_info.bmHeight, SRCCOPY);
 	} else {
